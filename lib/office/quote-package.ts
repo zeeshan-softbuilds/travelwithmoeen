@@ -48,6 +48,8 @@ export type SavedQuote = {
   source: "office" | "guest";
   travelDate: string | null;
   seasonName: string | null;
+  // T-78 (BR-148): the flight details staff typed on the Files tab, plain text, up to 2,000 characters.
+  flights: string;
   // T-37h: With hotel on quotes saved before drizzle/0010_hotel_choice.sql.
   hotelChoice: HotelChoice;
   place: string;
@@ -141,7 +143,7 @@ export function defaultPackageTitle(quote: SavedQuote) {
   return `${count(quote.days, "Day", "Days")} ${quote.place} By ${mode} from ${quote.startCity} (${party})`.slice(0, QUOTE_PACKAGE_LIMITS.title);
 }
 
-async function loadSavedQuote(id: number): Promise<SavedQuote | null> {
+export async function loadSavedQuote(id: number): Promise<SavedQuote | null> {
   const [row] = await db.select().from(quotes).where(eq(quotes.id, id)).limit(1);
   if (!row) return null;
   const [nights, dayLines, extras] = await Promise.all([
@@ -155,6 +157,7 @@ async function loadSavedQuote(id: number): Promise<SavedQuote | null> {
     source: row.source === "guest" ? "guest" : "office",
     travelDate: row.travelDate,
     seasonName: row.seasonName,
+    flights: row.flights,
     hotelChoice: isHotelChoice(row.hotelChoice) ? row.hotelChoice : DEFAULT_HOTEL_CHOICE,
     place: row.place,
     startCity: row.startCity,

@@ -43,6 +43,8 @@ export const ACTIVITY_AREA_OF_KIND = {
   package_section: "rates",
   // T-61 (BR-116): a saved quote's package choices saved.
   quote_package: "rates",
+  // T-78 (BR-148): the flight details of a saved quote saved on its Files tab.
+  quote_files: "rates",
   request: "requests",
   user: "users",
   // T-62: a person changed their own name. The Owner sees it with the other login rows.
