@@ -6218,7 +6218,8 @@ async function assertQuoteFiles(editorCookie: string, managerCookie: string) {
     const officeCode = /Quote saved as (TWM-[A-Z2-9]{6})\./.exec(officeQuote.text)?.[1];
     if (!officeCode) throw new Error("The office quote for the files check was not saved.");
     const missing = await fetchPage("/quote/TWM-ZZZZZZ");
-    for (const target of [officeCode, officeCode.toLowerCase(), "TWM-ZZZZZZ", "hello", "TWM-"]) {
+    // A code holding "../" reaches no other address: the page is a rewrite, not a fetch.
+    for (const target of [officeCode, officeCode.toLowerCase(), "TWM-ZZZZZZ", "hello", "TWM-", "..%2F..%2F..%2Ftours", "..%2F..%2Fapi%2Fhealth", "%2e%2e%2f%2e%2e%2f%2e%2e%2ftours", "..%252F..%252F..%252Ftours"]) {
       const answer = await fetchPage(`/quote/${target}`);
       if (answer.status !== 404 || answer.html !== missing.html || answer.cache !== "no-store") throw new Error(`/quote/${target} returned ${answer.status}, not the same 404.`);
     }
