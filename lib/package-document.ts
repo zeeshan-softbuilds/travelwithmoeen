@@ -7,15 +7,15 @@ import { dayHours, hoursText, styleLabel, type PackageSection, type SectionRow }
 // application/msword, opens in Word, so the layout uses tables, which Word reads, not grid or flex.
 // Every value is escaped. It never holds the subtotal, the lines, or the profit (BR-66).
 
-const NAVY = "#0b3d91";
-const GOLD = "#d4900f";
-const LABEL = "#a8680c";
-const INK = "#1f2933";
-const MUTED = "#5f6b7a";
-const LINE = "#d9dee7";
-const PALE = "#e6ecf7";
-const FONT = "font-family:Calibri,'Segoe UI',Arial,sans-serif;";
-const SERIF = "font-family:Cambria,Georgia,'Times New Roman',serif;";
+export const NAVY = "#0b3d91";
+export const GOLD = "#d4900f";
+export const LABEL = "#a8680c";
+export const INK = "#1f2933";
+export const MUTED = "#5f6b7a";
+export const LINE = "#d9dee7";
+export const PALE = "#e6ecf7";
+export const FONT = "font-family:Calibri,'Segoe UI',Arial,sans-serif;";
+export const SERIF = "font-family:Cambria,Georgia,'Times New Roman',serif;";
 
 export const TAGLINE = "Explore Pakistan with Moeen — Where Every Journey Becomes a Memory!";
 
@@ -23,7 +23,7 @@ export function escapeHtml(value: string) {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
-function amount(value: number) {
+export function amount(value: number) {
   return value.toLocaleString("en-US");
 }
 
@@ -31,7 +31,7 @@ function two(value: number) {
   return String(value).padStart(2, "0");
 }
 
-function heading(text: string) {
+export function heading(text: string) {
   return `<h2 style="${SERIF}color:${NAVY};font-size:20px;margin:26px 0 0;padding-bottom:6px;border-bottom:2px solid ${GOLD};page-break-after:avoid;">${escapeHtml(text)}</h2>`;
 }
 
@@ -53,7 +53,7 @@ function pictures(list: string[], origin: string, forWord: boolean) {
   return `<table role="presentation" style="width:100%;border-collapse:collapse;margin:0;"><tr>${cells}</tr></table>`;
 }
 
-function glanceCell(label: string, value: string, note: string | null = null) {
+export function glanceCell(label: string, value: string, note: string | null = null) {
   return `<td class="stack-cell" style="width:33%;border:1px solid ${LINE};padding:12px 14px;vertical-align:top;">
 <div style="color:${LABEL};font-weight:bold;font-size:13px;letter-spacing:1px;text-transform:uppercase;">${escapeHtml(label)}</div>
 <div style="font-weight:bold;margin-top:4px;">${escapeHtml(value)}</div>${note ? `<div style="color:${MUTED};margin-top:2px;">(${escapeHtml(note)})</div>` : ""}</td>`;
@@ -165,6 +165,34 @@ function fixedSection(section: PackageSection) {
   return `<div style="page-break-inside:avoid;">${heading(section.title)}${body}</div>`;
 }
 
+// T-78 (design section 20): the one page shell of the package document, the guest PDF, and the driver copy: the
+// head, the A4 print style sheet, and the sheet that holds the content. inner is the content of the sheet. The same
+// page prints to PDF on A4 and, sent as application/msword, opens in Word.
+export function pageShell(title: string, inner: string, { forWord = false, print = false }: { forWord?: boolean; print?: boolean } = {}) {
+  const word = forWord ? ` xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"` : "";
+  const printScript = print ? `<script>window.addEventListener("load", function () { window.print(); });</script>` : "";
+  return `<!doctype html>
+<html lang="en"${word}>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>${escapeHtml(title)}</title>
+<style>
+@page { size: A4; margin: 12mm; }
+@media print { body { padding: 0 !important; } .sheet { max-width: none !important; } .no-print { display: none !important; } }
+@media screen and (max-width: 560px) { .stack-cell { display: block; width: auto !important; } h1 { font-size: 22px !important; } }
+</style>
+</head>
+<body style="margin:0;background:#ffffff;color:${INK};${FONT}font-size:14px;line-height:1.55;padding:24px 16px;">
+<div class="sheet" style="max-width:850px;margin:0 auto;">
+${inner}
+</div>
+${printScript}
+</body>
+</html>`;
+}
+
 export type PackageHtmlOptions = {
   // The site address, so a gallery picture such as /images/gallery/1.webp also loads in Word.
   origin: string;
@@ -180,24 +208,7 @@ export function renderPackageHtml(doc: PackageDocument, { origin, forWord = fals
   // T-71 (BR-135): the trip style, worded as on the tour pages.
   const style = doc.style ? `<div style="color:#fde7c8;margin-top:2px;">${escapeHtml(styleLabel(doc.style))}</div>` : "";
   const intro = doc.intro ? `<p style="color:${MUTED};margin:14px 0 0;font-size:15px;">${escapeHtml(doc.intro)}</p>` : "";
-  const word = forWord ? ` xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"` : "";
-  const printScript = print ? `<script>window.addEventListener("load", function () { window.print(); });</script>` : "";
-  return `<!doctype html>
-<html lang="en"${word}>
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex">
-<title>${escapeHtml(doc.title)}</title>
-<style>
-@page { size: A4; margin: 12mm; }
-@media print { body { padding: 0 !important; } .sheet { max-width: none !important; } }
-@media screen and (max-width: 560px) { .stack-cell { display: block; width: auto !important; } h1 { font-size: 22px !important; } }
-</style>
-</head>
-<body style="margin:0;background:#ffffff;color:${INK};${FONT}font-size:14px;line-height:1.55;padding:24px 16px;">
-<div class="sheet" style="max-width:850px;margin:0 auto;">
-<div style="background:#a8521a;color:#ffffff;text-align:center;padding:18px 20px 14px;">
+  return pageShell(doc.title, `<div style="background:#a8521a;color:#ffffff;text-align:center;padding:18px 20px 14px;">
 ${badge}
 <h1 style="${SERIF}font-size:28px;margin:6px 0 4px;color:#ffffff;">${escapeHtml(doc.title)}</h1>
 <div style="color:#fde7c8;">${escapeHtml(doc.route)}</div>
@@ -227,11 +238,7 @@ ${services(doc)}
 </div>
 ${flightNote(doc)}
 ${doc.sections.map(fixedSection).join("\n")}
-<div style="background:${NAVY};color:#ffffff;text-align:center;padding:14px 20px;margin-top:28px;${SERIF}font-style:italic;font-weight:bold;">${escapeHtml(TAGLINE)}</div>
-</div>
-${printScript}
-</body>
-</html>`;
+<div style="background:${NAVY};color:#ffffff;text-align:center;padding:14px 20px;margin-top:28px;${SERIF}font-style:italic;font-weight:bold;">${escapeHtml(TAGLINE)}</div>`, { forWord, print });
 }
 
 // A file name for the Word download, from the title: letters, digits, spaces, and dashes only.

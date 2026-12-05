@@ -9,6 +9,9 @@
 - New: **Add jeep line** on the **Jeep lines** tab. Choose the place, **Road**, **Air** or **Both**, the label, the people for each jeep (1 to 20) and the amount. The Owner and Managers can add one. Only the Owner can delete one. See **Jeep lines and air fares by place**.
 - New: the **Air fares** tab. A place can have its own adult air fare from Islamabad. An air quote to that place uses it instead of the Islamabad ticket, and the package's flight ticket note shows the same fare. A place with no fare uses the Islamabad ticket, so every quote is priced as before.
 - New: renaming a place also moves its air fare.
+- New: **Download PDF** in the package builder on the website. It saves the guest's quote with a code and opens a page to print to PDF. The page has the code and one total, and no staff lines, no profit, and no name or phone.
+- New: the **Files** tab of a saved quote. It holds the **Flight details** for the driver, and two downloads: the **guest PDF** and the **driver copy**. See **Files of a saved quote**.
+- New: the **driver copy** is for the driver and the field team. It has the party, the vehicles, the flight details, the hotels, the days with their stops, and the jeeps. It has no prices.
 - New: the **Seasons** tab under **Rates and quotes**. A season has a name, a first day, a last day, and a profit margin. It starts with Blossom, Summer, Autumn and Winter, with no margin. See **Seasons**.
 - New: a quote can have a **Travel date**. The office quote screen and the guest calculator on the website both have it, and it is optional. See **Travel date and the profit margin**.
 - New: the margin of a quote is now chosen in this order: the margin you type on the quote screen, then the margin of the season of the travel date, then the saved margin. A season with no margin, a date in no season and a quote with no date all use the saved margin.
@@ -268,7 +271,7 @@ Open **Rates and quotes**. Click the **Quotes** tab.
 1. The list shows every saved quote, newest first, 50 on a page. Each row has the code, when it was saved, who it is from (**Office** or **Guest**), the place, the party and the total.
 2. To see only one kind, choose **Office quotes** or **Guest quotes** under **Show**, then click **Search**.
 3. To find one quote, type its code under **Code**, for example TWM-ABC234, and click **Search**. Lower case is fine, and you can leave out "TWM-". The quote opens.
-4. Click a code in the list to open that quote. It has the **Quote** and **Package** tabs.
+4. Click a code in the list to open that quote. It has the **Quote**, **Package** and **Files** tabs.
 
 A **Guest** quote is one a guest saved with **Book or Talk to us** in the package builder on the website. Guests see one total and the code. You see the quote as it was saved. A guest quote is removed after 180 days, unless it has a package.
 
@@ -276,7 +279,23 @@ A **Guest** quote is one a guest saved with **Book or Talk to us** in the packag
 
 *The Quotes tab: the code search, the filter, and the list with Office and Guest quotes.*
 
-> **اردو نوٹ:** Rates and quotes میں Quotes ٹیب ہر محفوظ کوٹ دکھاتا ہے، آفس کی بھی اور مہمان کی بھی۔ کوڈ لکھ کر Search دبائیں تو وہ کوٹ کھل جاتی ہے۔ چھوٹے حروف میں لکھنا بھی ٹھیک ہے۔
+### Files of a saved quote
+
+Open a saved quote and click the **Files** tab. It has two downloads and a box for the flight details.
+
+1. **Guest PDF.** Click **Download guest PDF**. A page opens in a new tab and the print window opens. Choose **Save as PDF**. It has the logo, the code, the place, the days, road or air, the start city, the travel date when there is one, the party, the hotel category, and one total. It never has the staff lines, the profit, or a name, phone, email or message.
+2. **Flight details.** Type the flight numbers and times for the driver, up to 2,000 characters, and click **Save flight details**. It is plain text. Leave it blank for none.
+3. **Driver copy.** Click **Download driver copy**. It has the code, the travel date, the people as counts, the vehicles, the flight details, each night with its hotel name, the days with their stops, the jeeps and the guide. It has no prices at all.
+
+A night shows its own hotel name. A night with none shows the hotel line of its place and category from **Day plans**. The days, stops and jeeps are read from today's day plans and jeep lines when you click, so a change there shows in the next download.
+
+On the website, **Download PDF** in the package builder saves the quote with a code, like **Book or Talk to us**, and opens the guest PDF page. The guest keeps the same code for the same choices. If the guest is over the limit of quotes, the button shows the message and opens nothing. Only a guest quote has a public page at its code. An office quote's code has no public page.
+
+![The Files tab of a saved quote](/help/18-quote-files.png)
+
+*The Files tab: the guest PDF, the driver copy, and the flight details.*
+
+> **اردو نوٹ:** Rates and quotes میں Quotes ٹیب ہر محفوظ کوٹ دکھاتا ہے، آفس کی بھی اور مہمان کی بھی۔ کوڈ لکھ کر Search دبائیں تو وہ کوٹ کھل جاتی ہے۔ چھوٹے حروف میں لکھنا بھی ٹھیک ہے۔ کھلی ہوئی کوٹ کے Files ٹیب میں Guest PDF (مہمان کے لیے، صرف ایک کل رقم) اور Driver copy (ڈرائیور کے لیے، کوئی قیمت نہیں) ڈاؤن لوڈ ہوتی ہیں، اور فلائٹ کی تفصیل بھی وہیں لکھی جاتی ہے۔ ویب سائٹ پر Download PDF کوٹ کو کوڈ کے ساتھ محفوظ کر کے پرنٹ والا صفحہ کھولتا ہے۔
 
 ## Making the package document
 

@@ -875,6 +875,7 @@ async function assertOfficeRequests(savedIds: number[]) {
     await assertExcelExport(editorCookie, managerCookie, ownerCookie);
     await assertTripStyles(editorCookie, managerCookie, ownerCookie);
     await assertGuestSaves(editorCookie, managerCookie);
+    await assertQuoteFiles(editorCookie, managerCookie);
     await assertPackageOptions(editorCookie, managerCookie);
     await assertPackageSections(editorCookie, managerCookie);
     assertPackagePriceRules();
@@ -6144,6 +6145,171 @@ async function assertGuestSaves(editorCookie: string, managerCookie: string) {
     if (requests.length > 0) await db.delete(guestRequests).where(inArray(guestRequests.id, requests));
     const plans = (await db.select({ id: dayPlans.id }).from(dayPlans)).map((row) => row.id).filter((id) => !basePlanIds.includes(id));
     if (plans.length > 0) await db.delete(dayPlans).where(inArray(dayPlans.id, plans));
+  }
+}
+
+// T-78 (BR-145, BR-147, BR-148, BR-66, BR-150): the guest PDF, the driver copy, and the flight details of a saved quote.
+async function assertQuoteFiles(editorCookie: string, managerCookie: string) {
+  const stamp = Date.now();
+  const place = "Skardu Valley";
+  const baseQuoteIds = (await db.select({ id: quotes.id }).from(quotes)).map((row) => row.id);
+  const basePlanIds = (await db.select({ id: dayPlans.id }).from(dayPlans)).map((row) => row.id);
+  const baseRequestIds = (await db.select({ id: guestRequests.id }).from(guestRequests)).map((row) => row.id);
+  const baseJeepIds = (await db.select({ id: jeepLines.id }).from(jeepLines)).map((row) => row.id);
+  const [oldLine] = await db.select().from(placeHotelNames).where(and(eq(placeHotelNames.place, place), eq(placeHotelNames.grade, "Deluxe")));
+  const address = `198.51.100.${(stamp % 200) + 20}`;
+  const hotelLine = `T78 Hotel Line ${stamp}`;
+  const jeepLabel = `T78 jeep ${stamp}`;
+  // A number the way a page prints it, with a comma, or plain. Only amounts of 1,000 or more are searched, so a small
+  // number cannot match a digit of a code or a date.
+  const holdsAmount = (html: string, value: number) => value >= 1000 && new RegExp(`(?<![\\d,])(${value.toLocaleString("en-US").replace(/,/g, ",?")})(?![\\d,])`).test(html);
+  const plain = (html: string) => html.replace(/<!-- -->/g, "");
+  const fetchPage = async (path: string, cookie = "") => {
+    const response = await fetch(`${siteBase()}${path}`, { headers: cookie ? { cookie } : {} });
+    return { status: response.status, type: response.headers.get("content-type") ?? "", cache: response.headers.get("cache-control") ?? "", robots: response.headers.get("x-robots-tag") ?? "", html: plain(await response.text()) };
+  };
+  const filesSave = async (id: number, flights: string, cookie: string) => {
+    const form = formOf({ flights });
+    const response = await fetch(`${siteBase()}/api/office/quotes/${id}/files`, { method: "POST", body: form, headers: cookie ? { cookie } : {} });
+    return { status: response.status, body: (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string; message?: string } };
+  };
+
+  try {
+    // The trip: Skardu Valley by road, with a day plan whose stop has an entry ticket, a hotel line, and a live jeep line.
+    for (const [part, title] of [["out_road", "Out"], ["middle", "Mid"], ["back_road", "Back"]] as const) {
+      await db.insert(dayPlans).values({ place, part, position: 90, title: `T78 ${title} ${stamp}`, overnight: part === "back_road" ? "End of services" : "Skardu", driveHours: part === "middle" ? 3 : 4, sections: [] });
+    }
+    const [mid] = await db.select().from(dayPlans).where(eq(dayPlans.title, `T78 Mid ${stamp}`));
+    await db.insert(dayPlanStops).values({ dayPlanId: mid.id, position: 0, name: `T78 Fort ${stamp}`, hours: 1, ticket: 1500 });
+    await db.delete(placeHotelNames).where(and(eq(placeHotelNames.place, place), eq(placeHotelNames.grade, "Deluxe")));
+    await db.insert(placeHotelNames).values({ place, grade: "Deluxe", names: hotelLine });
+    await db.insert(jeepLines).values({ place, mode: "road", label: jeepLabel, people: 6, amount: 12_345, live: true });
+    const tripDays = (await db.select({ part: dayPlans.part }).from(dayPlans).where(eq(dayPlans.place, place))).filter((row) => ["out_road", "middle", "back_road"].includes(row.part)).length;
+    const travelDate = `${new Date().getUTCFullYear() + 1}-10-15`;
+    const request = { ...SKARDU_QUOTE, days: tripDays, children: 1, guide: true, travelDate };
+    const staff = await quoteReply(request, managerCookie);
+    if (!staff.ok || !staff.lines?.length) throw new Error(`The staff quote for the files check failed: ${staff.error ?? "no lines"}.`);
+
+    // A guest saves it. The guest PDF is a public page of that quote.
+    const saved = await fetch(`${siteBase()}/api/quote/save`, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": address }, body: JSON.stringify(request) });
+    const savedBody = (await saved.json()) as { ok?: boolean; code?: string; total?: number };
+    if (saved.status !== 200 || !savedBody.code || savedBody.total !== staff.total) throw new Error(`The guest save for the files check returned ${saved.status}: ${JSON.stringify(savedBody)}.`);
+    const code = savedBody.code;
+    const [guestRow] = await db.select().from(quotes).where(eq(quotes.code, code));
+    // Every amount of the quote, to search for: each line, the subtotal, the profit, and the rates behind them.
+    const rate = (await db.select().from(hotelRates).where(and(eq(hotelRates.place, place), eq(hotelRates.grade, "Deluxe"))))[0];
+    const vehicle = (await db.select().from(vehicleRates).where(and(eq(vehicleRates.place, place), eq(vehicleRates.vehicle, "Gli Car"))))[0];
+    const amounts = [...new Set([...(staff.lines ?? []).map((line) => line.amount), staff.subtotal ?? 0, staff.profit ?? 0, rate?.twin ?? 0, rate?.triple ?? 0, vehicle?.rent ?? 0, vehicle?.fuel ?? 0, vehicle?.toll ?? 0, 12_345, 1_500])].filter((value) => value >= 1000 && value !== staff.total);
+
+    // BR-145, BR-147: GET /quote/[code]. No session, no-store, not indexed, and one total.
+    const guestPdf = await fetchPage(`/quote/${code.toLowerCase()}`);
+    if (guestPdf.status !== 200 || !guestPdf.type.startsWith("text/html") || guestPdf.cache !== "no-store" || !/noindex/i.test(guestPdf.robots) || !guestPdf.html.includes('<meta name="robots" content="noindex">')) throw new Error(`The guest PDF page returned ${guestPdf.status}, ${guestPdf.type}, cache "${guestPdf.cache}", robots "${guestPdf.robots}".`);
+    const printable = guestPdf.html.replace(/<style>[\s\S]*?<\/style>/g, "");
+    for (const needle of [code, place, `Rs ${(staff.total ?? 0).toLocaleString("en-US")}`, "2 adults, 1 child", "Deluxe", "By road from Islamabad", "15 October", "With hotel"]) if (!printable.includes(needle)) throw new Error(`The guest PDF does not show "${needle}".`);
+    if (!printable.includes("/images/logo/logo.png")) throw new Error("The guest PDF has no logo.");
+    for (const value of amounts) if (holdsAmount(printable, value)) throw new Error(`The guest PDF shows ${value}, a line amount, the subtotal, the profit, or a rate (BR-66).`);
+    // A booking's name and phone are never on it.
+    const booking = await fetch(`${siteBase()}/api/requests`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "booking", name: `T78 Booker ${stamp}`, phone: `0300 T78${stamp}`, email: `t78-${stamp}@example.test`, message: `Quote ${code}\n\nT78 message ${stamp}` }) });
+    if (booking.status !== 200) throw new Error(`The booking for the files check returned ${booking.status}.`);
+    const afterBooking = (await fetchPage(`/quote/${code}`)).html;
+    for (const secret of [`T78 Booker ${stamp}`, `T78${stamp}`, `t78-${stamp}@example.test`, `T78 message ${stamp}`]) if (afterBooking.includes(secret)) throw new Error(`The guest PDF shows "${secret}" from the booking.`);
+    // An office quote's code, an unknown code, and a text that is not a code give the same 404.
+    const officeQuote = await officePost("/api/office/rates", formOf({ kind: "quote", place, startCity: "Islamabad", mode: "road", days: String(tripDays), adults: "2", children: "0", lapInfants: "0", seatInfants: "0", grade: "Deluxe", vehicle: "Gli Car", seasonPercent: "20" }), managerCookie);
+    const officeCode = /Quote saved as (TWM-[A-Z2-9]{6})\./.exec(officeQuote.text)?.[1];
+    if (!officeCode) throw new Error("The office quote for the files check was not saved.");
+    const missing = await fetchPage("/quote/TWM-ZZZZZZ");
+    // A code holding "../" reaches no other address: the page is a rewrite, not a fetch.
+    for (const target of [officeCode, officeCode.toLowerCase(), "TWM-ZZZZZZ", "hello", "TWM-", "..%2F..%2F..%2Ftours", "..%2F..%2Fapi%2Fhealth", "%2e%2e%2f%2e%2e%2f%2e%2e%2ftours", "..%252F..%252F..%252Ftours"]) {
+      const answer = await fetchPage(`/quote/${target}`);
+      if (answer.status !== 404 || answer.html !== missing.html || answer.cache !== "no-store") throw new Error(`/quote/${target} returned ${answer.status}, not the same 404.`);
+    }
+    const [officeRow] = await db.select().from(quotes).where(eq(quotes.code, officeCode));
+
+    // BR-147, BR-150: the office downloads the guest PDF of any saved quote. Owner or Manager only.
+    for (const row of [guestRow, officeRow]) {
+      const page = await fetchPage(`/api/office/quotes/${row.id}/guest`, managerCookie);
+      if (page.status !== 200 || page.cache !== "no-store" || !page.html.includes(row.code) || !page.html.includes(`Rs ${row.total.toLocaleString("en-US")}`)) throw new Error(`The office guest PDF of ${row.code} returned ${page.status}.`);
+      for (const value of [row.subtotal, row.profit]) if (value !== row.total && holdsAmount(page.html.replace(/<style>[\s\S]*?<\/style>/g, ""), value)) throw new Error(`The office guest PDF of ${row.code} shows the subtotal or the profit.`);
+    }
+    if ((await fetchPage(`/api/office/quotes/${guestRow.id}/guest`, editorCookie)).status !== 403 || (await fetchPage(`/api/office/quotes/${guestRow.id}/driver`, editorCookie)).status !== 403) throw new Error("An Editor was not refused the files with 403.");
+    if ((await fetchPage(`/api/office/quotes/${guestRow.id}/guest`)).status !== 401 || (await fetchPage(`/api/office/quotes/${guestRow.id}/driver`)).status !== 401) throw new Error("A signed-out request was not refused the files with 401.");
+    if ((await fetchPage("/api/office/quotes/999999/guest", managerCookie)).status !== 404 || (await fetchPage("/api/office/quotes/abc/driver", managerCookie)).status !== 404) throw new Error("A quote that is not there did not return 404.");
+
+    // BR-148: the flight details. Refused saves return 400 and change nothing and write no activity row.
+    const flightsOf = async () => (await db.select({ flights: quotes.flights }).from(quotes).where(eq(quotes.id, guestRow.id)))[0].flights;
+    const rowsBefore = await activityCount();
+    const refusals: [string, string][] = [["2,001 characters", "f".repeat(2001)], ["a NUL character", "Flight\u0000 PK 301"]];
+    for (const [what, text] of refusals) {
+      const refused = await filesSave(guestRow.id, text, managerCookie);
+      if (refused.status !== 400 || refused.body.ok !== false) throw new Error(`Flight details of ${what} returned ${refused.status}, not 400.`);
+    }
+    if ((await filesSave(guestRow.id, "x".repeat(2001), managerCookie)).body.error !== "Enter flight details of 2,000 characters or less.") throw new Error("The flight details limit message is wrong.");
+    if ((await filesSave(guestRow.id, "Flight PK 301", editorCookie)).status !== 403) throw new Error("An Editor saved flight details.");
+    if ((await filesSave(999999, "Flight PK 301", managerCookie)).status !== 400) throw new Error("Flight details of a missing quote did not return 400.");
+    if ((await flightsOf()) !== "" || (await activityCount()) !== rowsBefore) throw new Error("A refused flight details save changed the quote or wrote an activity row.");
+    const longest = "a".repeat(1999) + "b";
+    const longSave = await filesSave(guestRow.id, longest, managerCookie);
+    if (longSave.status !== 200 || (await flightsOf()) !== longest || (await activityCount()) !== rowsBefore + 1) throw new Error(`Flight details of 2,000 characters returned ${longSave.status}.`);
+    const markup = `<script>alert("t78")</script> & <b>PK 301</b>\nISB to SKZ 08:00\r\nPK 302 SKZ to ISB 17:30`;
+    const okSave = await filesSave(guestRow.id, markup, managerCookie);
+    const savedFlights = await flightsOf();
+    if (okSave.status !== 200 || savedFlights !== markup.replace(/\r\n/g, "\n")) throw new Error(`Flight details with markup were stored as ${JSON.stringify(savedFlights)}.`);
+    const filesRow = (await db.select().from(activity).orderBy(desc(activity.id)).limit(1))[0];
+    if (filesRow?.kind !== "quote_files" || filesRow.area !== "rates" || filesRow.recordId !== String(guestRow.id) || filesRow.text !== `Saved the flight details of quote ${code}`) throw new Error(`The flight details activity row is ${JSON.stringify(filesRow)}.`);
+
+    // BR-148, BR-66: the driver copy has the flight details, the vehicles, the hotels, the days with their stops, and no amount.
+    const driver = await fetchPage(`/api/office/quotes/${guestRow.id}/driver`, managerCookie);
+    if (driver.status !== 200 || driver.cache !== "no-store" || !driver.type.startsWith("text/html")) throw new Error(`The driver copy returned ${driver.status} with cache "${driver.cache}".`);
+    const driverText = driver.html.replace(/<style>[\s\S]*?<\/style>/g, "");
+    for (const needle of [code, "15 October", "Adults", ">2<", "Gli Car", "Tour guide", `T78 Mid ${stamp}`, `T78 Fort ${stamp}, about 1 hour`, "Drive about 3 hours", jeepLabel, "1 jeep", "&lt;script&gt;alert(&quot;t78&quot;)&lt;/script&gt; &amp; &lt;b&gt;PK 301&lt;/b&gt;", "ISB to SKZ 08:00<br>PK 302 SKZ to ISB 17:30"]) {
+      if (!driverText.includes(needle)) throw new Error(`The driver copy does not show "${needle}".`);
+    }
+    if (/<script>alert|<b>PK 301/.test(driverText)) throw new Error("Markup in the flight details printed as markup, not as text.");
+    // BR-148: a night shows its own hotel name, and the hotel line of the place and grade only when it has none.
+    const escapeText = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    const nightRows = await db.select().from(quoteNights).where(eq(quoteNights.quoteId, guestRow.id));
+    const ownName = nightRows.map((night) => night.hotelName.trim()).find(Boolean);
+    if (ownName && (!driverText.includes(escapeText(ownName)) || driverText.includes(hotelLine))) throw new Error("A night with its own hotel name does not show it, or shows the hotel line as well.");
+    await db.update(quoteNights).set({ hotelName: "" }).where(eq(quoteNights.quoteId, guestRow.id));
+    const lineCopy = (await fetchPage(`/api/office/quotes/${guestRow.id}/driver`, managerCookie)).html;
+    if (!lineCopy.includes(hotelLine)) throw new Error("A night with no hotel name of its own does not show the hotel line of its place and grade.");
+    await db.update(quoteNights).set({ hotelName: "" }).where(eq(quoteNights.quoteId, guestRow.id));
+    if (/\bRs\b|PKR/i.test(driverText)) throw new Error('The driver copy has "Rs" or "PKR".');
+    for (const value of [...amounts, staff.total ?? 0, 1_800, 5_000]) if (holdsAmount(driverText, value)) throw new Error(`The driver copy shows ${value}, an amount of the quote (BR-66).`);
+    // Hotel only has nights and no trip, and No hotel has no nights. Both still print.
+    for (const choice of ["only", "none"] as const) {
+      const form = formOf({ kind: "quote", hotelChoice: choice, place, startCity: "Islamabad", mode: "road", days: choice === "only" ? "3" : String(tripDays), nights: "3", adults: "2", children: "0", lapInfants: "0", seatInfants: "0", grade: "Deluxe", vehicle: "Gli Car", seasonPercent: "20" });
+      const saved = await officePost("/api/office/rates", form, managerCookie);
+      const savedCode = /Quote saved as (TWM-[A-Z2-9]{6})\./.exec(saved.text)?.[1];
+      const [row] = savedCode ? await db.select().from(quotes).where(eq(quotes.code, savedCode)) : [];
+      if (!row) throw new Error(`A ${choice} quote for the files check was not saved: ${saved.text.slice(0, 120)}`);
+      const pdf = await fetchPage(`/api/office/quotes/${row.id}/guest`, managerCookie);
+      const copy = await fetchPage(`/api/office/quotes/${row.id}/driver`, managerCookie);
+      if (pdf.status !== 200 || copy.status !== 200 || /\bRs\b|PKR/i.test(copy.html.replace(/<style>[\s\S]*?<\/style>/g, ""))) throw new Error(`The ${choice} quote's files returned ${pdf.status} and ${copy.status}.`);
+    }
+    // Clearing the flight details writes its own row.
+    const cleared = await filesSave(guestRow.id, "   ", managerCookie);
+    if (cleared.status !== 200 || (await flightsOf()) !== "" || (await db.select().from(activity).orderBy(desc(activity.id)).limit(1))[0]?.text !== `Cleared the flight details of quote ${code}`) throw new Error("Clearing the flight details did not clear them, or wrote no row.");
+    const noFlights = (await fetchPage(`/api/office/quotes/${guestRow.id}/driver`, managerCookie)).html;
+    if (noFlights.includes("Flight Details")) throw new Error("The driver copy has a Flight Details part with no flight details.");
+
+    // The Files tab of the saved quote.
+    const tab = (await fetchPage(`/office/rates/quotes/${guestRow.id}?tab=files`, managerCookie)).html;
+    if (!tab.includes("Download guest PDF") || !tab.includes("Download driver copy") || !tab.includes('name="flights"') || !tab.includes("Flight details") || !tab.includes(`/api/office/quotes/${guestRow.id}/guest?print=1`) || !tab.includes(`/api/office/quotes/${guestRow.id}/driver?print=1`)) throw new Error("The Files tab is missing its downloads or the flight details box.");
+    const editorTab = await fetch(`${siteBase()}/office/rates/quotes/${guestRow.id}?tab=files`, { headers: { cookie: editorCookie }, redirect: "manual" });
+    if (editorTab.status < 300 || editorTab.status >= 400) throw new Error(`The Files tab gave an Editor ${editorTab.status}, not a redirect.`);
+  } finally {
+    const quoteIds = (await db.select({ id: quotes.id }).from(quotes)).map((row) => row.id).filter((id) => !baseQuoteIds.includes(id));
+    if (quoteIds.length > 0) await db.delete(quotes).where(inArray(quotes.id, quoteIds));
+    const planIds = (await db.select({ id: dayPlans.id }).from(dayPlans)).map((row) => row.id).filter((id) => !basePlanIds.includes(id));
+    if (planIds.length > 0) await db.delete(dayPlans).where(inArray(dayPlans.id, planIds));
+    const requestIds = (await db.select({ id: guestRequests.id }).from(guestRequests)).map((row) => row.id).filter((id) => !baseRequestIds.includes(id));
+    if (requestIds.length > 0) await db.delete(guestRequests).where(inArray(guestRequests.id, requestIds));
+    const jeepIds = (await db.select({ id: jeepLines.id }).from(jeepLines)).map((row) => row.id).filter((id) => !baseJeepIds.includes(id));
+    if (jeepIds.length > 0) await db.delete(jeepLines).where(inArray(jeepLines.id, jeepIds));
+    await db.delete(placeHotelNames).where(and(eq(placeHotelNames.place, place), eq(placeHotelNames.grade, "Deluxe")));
+    if (oldLine) await db.insert(placeHotelNames).values(oldLine);
+    await db.delete(guestQuoteSaves).where(eq(guestQuoteSaves.addressHash, hashAddress(address)));
   }
 }
 

@@ -9,6 +9,7 @@ import {
   Search,
   Phone,
   Pencil,
+  Download,
   Plus,
   Check,
   Hotel,
@@ -311,11 +312,66 @@ export function PackageCalculator({ tours }: { tours: Tour[] }) {
 
   // T-77 (BR-145): the builder keeps the code of the choices it saved. While the choices are unchanged, another
   // press saves no new quote and no new booking, and only opens WhatsApp again.
-  const [kept, setKept] = useState<{ key: string; code: string | null } | null>(null);
-  const keptRef = useRef<{ key: string; code: string | null } | null>(null);
+  // booked: the WhatsApp button has saved the booking for these choices. The PDF button keeps the code too, without a
+  // booking, so a code kept by Download PDF is reused by WhatsApp, which then still saves its booking once.
+  type Kept = { key: string; code: string | null; booked: boolean };
+  const [kept, setKept] = useState<Kept | null>(null);
+  const keptRef = useRef<Kept | null>(null);
   const pressing = useRef(false);
+  // T-78 (BR-145): Download PDF saves the quote, or reuses the code the builder kept for these choices, and opens the
+  // guest PDF page. Over a limit, or when the save fails, it opens nothing and says why.
+  const pdfBusy = useRef(false);
+  const [pdfWorking, setPdfWorking] = useState(false);
+  const [pdfMessage, setPdfMessage] = useState("");
   const requestKey = JSON.stringify(quoteBody);
   const shownCode = kept && kept.key === requestKey ? kept.code : null;
+
+  const handlePdfClick = () => {
+    if (pdfBusy.current || !selectedDestination || !quote?.ok) return;
+    // The tab opens in the click itself, so the browser does not block it. Its address is set when the quote is saved.
+    const tab = window.open("", "_blank");
+    const key = requestKey;
+    const show = (code: string) => {
+      const url = apiPath(`/quote/${encodeURIComponent(code)}?print=1`);
+      if (tab && !tab.closed) tab.location.replace(url);
+      else window.open(url, "_blank");
+    };
+    setPdfMessage("");
+    const earlier = keptRef.current;
+    if (earlier && earlier.key === key && earlier.code) {
+      show(earlier.code);
+      return;
+    }
+    pdfBusy.current = true;
+    setPdfWorking(true);
+    void (async () => {
+      let message = "The quote could not be saved. Please try again.";
+      try {
+        const response = await fetch(apiPath("/api/quote/save"), {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(quoteBody),
+        });
+        const body = (await response.json()) as { ok?: boolean; code?: string; error?: string };
+        if (response.ok && body.ok && typeof body.code === "string") {
+          const choices = { key, code: body.code, booked: earlier?.key === key ? earlier.booked : false };
+          keptRef.current = choices;
+          setKept(choices);
+          show(body.code);
+          return;
+        }
+        if (response.status === 429 && typeof body.error === "string") message = body.error;
+      } catch {
+        // The message above is shown.
+      } finally {
+        pdfBusy.current = false;
+        setPdfWorking(false);
+      }
+      // Nothing to show: the tab that was opened in the click is closed.
+      if (tab && !tab.closed) tab.close();
+      setPdfMessage(message);
+    })();
+  };
 
   const handleWhatsAppClick = () => {
     if (pressing.current) return;
@@ -368,8 +424,10 @@ Please confirm availability and provide more details.`;
     };
 
     const earlier = keptRef.current;
-    if (earlier && earlier.key === key) {
-      open(earlier.code);
+    const sameChoices = earlier && earlier.key === key ? earlier : null;
+    // These choices were already booked: only WhatsApp opens again, with the code line when there is a code.
+    if (sameChoices?.booked) {
+      open(sameChoices.code);
       return;
     }
     pressing.current = true;
@@ -396,20 +454,22 @@ Please confirm availability and provide more details.`;
     };
     // After 3 seconds without an answer, WhatsApp opens and the booking is sent, both without the code line.
     const timer = window.setTimeout(() => {
-      openOnce(null);
-      void book(null);
-      // These choices are kept without a code, so another press does not save or book them again. A code that
-      // arrives later replaces this.
-      if (!keptRef.current || keptRef.current.key !== key) {
-        keptRef.current = { key, code: null };
-        setKept({ key, code: null });
-      }
+      // A code the PDF button already kept is used. Without one, both go without the code line.
+      const known = sameChoices?.code ?? null;
+      openOnce(known);
+      void book(known);
+      // These choices are kept as booked, so another press does not save or book them again. A code that arrives later
+      // replaces this.
+      const now = { key, code: keptRef.current?.key === key ? keptRef.current.code : known, booked: true };
+      keptRef.current = now;
+      setKept(now);
       pressing.current = false;
     }, 3000);
     void (async () => {
-      let code: string | null = null;
+      // The code the PDF button kept for these choices is used, and the quote is not saved again.
+      let code: string | null = sameChoices?.code ?? null;
       try {
-        if (selectedDestination) {
+        if (!code && selectedDestination) {
           const response = await fetch(apiPath("/api/quote/save"), {
             method: "POST",
             headers: { "content-type": "application/json" },
@@ -421,7 +481,7 @@ Please confirm availability and provide more details.`;
       } catch {
         // A save that fails, or one over a limit, goes on without a code.
       }
-      const choices = { key, code };
+      const choices = { key, code, booked: true };
       keptRef.current = choices;
       setKept(choices);
       await book(code);
@@ -1191,6 +1251,14 @@ Please confirm availability and provide more details.`;
                         <Pencil className="h-4 w-4" /> Customize Your Trip
                       </Link>
                     </Button>
+                    <Button size="lg" variant="outline-navy" className="w-full gap-2" disabled={!selectedDestination || !quote?.ok || pdfWorking} onClick={handlePdfClick}>
+                      <Download className="h-4 w-4" /> Download PDF
+                    </Button>
+                    {pdfMessage ? (
+                      <p className="text-center text-xs text-destructive" role="alert">
+                        {pdfMessage}
+                      </p>
+                    ) : null}
                     <Button
                       size="lg"
                        variant="gold"

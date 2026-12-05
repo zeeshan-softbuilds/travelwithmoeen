@@ -65,6 +65,7 @@ const LIST_OF_KIND: Record<string, string> = {
   package_option: "/office/rates/package-options",
   package_section: "/office/rates/package-sections",
   quote_package: "/office/rates/quote",
+  quote_files: "/office/rates/quotes",
   request: "/office/requests",
   user: "/office/users",
   role: "/office/roles",
